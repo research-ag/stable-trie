@@ -46,7 +46,7 @@ module {
   ///   `2, 4, 16, 256`.
   /// - `root_aridity : ?Nat` — children of the root node (must be a power
   ///   of 2 ≥ `aridity`); `null` defaults to `aridity`.
-  /// - `key_size : Nat` — fixed key byte length, `≥ 1`.
+  /// - `key_size : Nat` — fixed key byte length, `1 ≤ key_size ≤ 8191`.
   /// - `value_size : Nat` — fixed value byte length, `≥ 0`.
   public type BaseArgs = {
     pointer_size : Nat;
@@ -119,6 +119,9 @@ module {
     };
     // Max leaf size is 2 ** 16, one page of stable memory.
     assert args.key_size >= 1 and args.key_size + args.value_size <= 2 ** 16;
+    // Bit positions inside a key are tracked as `Nat16` (`pos` in `find`,
+    // `putOrTrap`, `keyToIndex`, ...), so every bit position must fit.
+    assert args.key_size * 8 < 2 ** 16;
 
     // Lets kept here are referenced more than once (in asserts below and/or
     // by several record-literal expressions, where fields can't refer to each

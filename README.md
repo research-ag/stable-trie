@@ -74,7 +74,7 @@ The trie constructor has two main configuration parameters affecting keys and va
 - The byte size of the keys.
 - The byte size of the values. Values of size 0 are allowed and turn the data structure into a set.
 
-Key size plus value size can be at most 65536.
+Key size can be at most 8191 bytes, and key size plus value size can be at most 65536.
 
 The other parameters are considered optimization parameters.
 
