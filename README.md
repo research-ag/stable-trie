@@ -10,19 +10,19 @@
 The trie constitutes a key-value map where both keys and values are constant length Blobs.
 Various parameters of the trie can be configured in the constructor such as key length, value length and the number of children per node (see the Configuration section below for details).
 
-The trie can be used as a _map_ (`StableTrieMap`) or an _enumeration_ (`StableTrieEnumeration`)
+The trie can be used as a _map_ (`Map`) or an _enumeration_ (`Enumeration`)
 which are different interfaces to the same underlying data structure.
 
-`StableTrieMap` offers deletion.
+`Map` offers deletion.
 Freed space from deletions is tracked and efficiently reused by subsequent additions.
 However, it should be noted that deletion does not allow the Regions to shrink and their size will remain at the data size's high watermark, even after canister upgrades.
 
-In `StableTrieEnumeration` each key, besides its value, also has an index associated with it
+In `Enumeration` each key, besides its value, also has an index associated with it
 which reflects the order of its insertion into the map.
-This index is inherent in the data structure and therefore has no additional memory footprint over `StableTrieMap`.
+This index is inherent in the data structure and therefore has no additional memory footprint over `Map`.
 Value and index can be looked up by key,
 value and key can be looked up by index.
-`StableTrieEnumeration` supports LIFO removal via `removeLast()`,
+`Enumeration` supports LIFO removal via `removeLast()`,
 which pops the most-recently-added entry.
 Internal trie nodes that become empty are reclaimed and reused by subsequent `add` calls;
 the leaves region is also reused LIFO.
@@ -39,7 +39,7 @@ The vast majority of them are heap data structures.
 
 The term "stable" for data structures can cause confusion.
 Many data structures have been named "stable" on the grounds
-that they can be declared `stable` in Motoko or, equialently,
+that they can be declared `stable` in Motoko or, equivalently,
 that their type is a so-called "stable type".
 This is a Motoko-specific terminology.
 
@@ -74,7 +74,7 @@ The trie constructor has two main configuration parameters affecting keys and va
 - The byte size of the keys.
 - The byte size of the values. Values of size 0 are allowed and turn the data structure into a set.
 
-Key size plus value size can be at most 65536.
+Key size can be at most 8191 bytes, and key size plus value size can be at most 65536.
 
 The other parameters are considered optimization parameters.
 
@@ -85,6 +85,7 @@ The other parameters are considered optimization parameters.
   This will save memory if the top levels of the trie are "full",
   i.e. all nodes on those level have all or most of its children used.
   But it will waste memory if they are not full.
+  The root aridity must be a power of the aridity.
 
 - Pointer size. This is the byte size of the internal pointers stored in each node.  
   It can be set lower to save memory but that sets a limit on how large the trie can grow.
@@ -115,7 +116,8 @@ and at most `N/2` inner nodes.
 
 One cannot predict in general which limit will be reached first,
 but under most circumstances it will be the leaf limit.
-When the pointer space is exceeded the implementation will block the operation and return an error.
+When the pointer space is exceeded the implementation will block the operation:
+the `*Checked` variants return `#err(#LimitExceeded)` and leave the trie unchanged, the other variants trap.
 
 The implementation only writes or deletes objects,
 it never moves objects.
@@ -448,7 +450,7 @@ mops bench
 ```
 
 This is the benchmark to compare different versions of stable-trie.
-For comparison of stable-trie against other data structures see the section Comparisons above.
+For comparison of stable-trie against other data structures see the section Comparison above.
 
 From 0.1.3 to 0.2.0 the instruction counts went up by 5% (`Enumeration`) and 8%
 (`Map`) because the measurement setup changed, not the code: moc 1.9.0 with

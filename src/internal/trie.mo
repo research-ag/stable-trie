@@ -45,8 +45,9 @@ module {
   /// - `aridity : Nat` — children per non-root internal node; one of
   ///   `2, 4, 16, 256`.
   /// - `root_aridity : ?Nat` — children of the root node (must be a power
-  ///   of 2 ≥ `aridity`); `null` defaults to `aridity`.
-  /// - `key_size : Nat` — fixed key byte length, `≥ 1`.
+  ///   of `aridity`, at most `2 ** (8 * key_size)`); `null` defaults to
+  ///   `aridity`.
+  /// - `key_size : Nat` — fixed key byte length, `1 ≤ key_size ≤ 8191`.
   /// - `value_size : Nat` — fixed value byte length, `≥ 0`.
   public type BaseArgs = {
     pointer_size : Nat;
@@ -119,6 +120,9 @@ module {
     };
     // Max leaf size is 2 ** 16, one page of stable memory.
     assert args.key_size >= 1 and args.key_size + args.value_size <= 2 ** 16;
+    // Bit positions inside a key are tracked as `Nat16` (`pos` in `find`,
+    // `putOrTrap`, `keyToIndex`, ...), so every bit position must fit.
+    assert args.key_size * 8 < 2 ** 16;
 
     // Lets kept here are referenced more than once (in asserts below and/or
     // by several record-literal expressions, where fields can't refer to each
@@ -585,7 +589,9 @@ module {
   //
   // - Shrinking (new_ps < old_ps): each node is read at its old position
   //   with the old width and written at its new (leftward) position with
-  //   the new width. Nodes are processed left-to-right.
+  //   the new width. Nodes are processed left-to-right. The vacated
+  //   old-layout bytes are zeroed, because nodes allocated later in the
+  //   region tail must start out all-zero.
   //
   // - Growing (new_ps > old_ps): the region is grown first if needed,
   //   then nodes are processed right-to-left, each read at its old
@@ -804,6 +810,18 @@ module {
           slot +%= 1;
         };
 
+        // Zero the part of the old node's bytes that lies beyond the end
+        // of the new node. Fresh nodes allocated after the resize are
+        // assumed to be all-zero, so the old-layout bytes left in the
+        // region tail (between the new and the old end of the node array)
+        // must not survive. By induction, the bytes between the new end
+        // of this node and the old start of this node are already zero
+        // (zeroed in earlier iterations), so clearing the remainder of
+        // this old node's range is enough.
+        let new_end = new_pos +% n_slots *% state.new_pointer_size_;
+        let old_end = old_pos +% n_slots *% state.old_pointer_size_;
+        zeroRange(region, if (new_end > old_pos) new_end else old_pos, old_end);
+
         processed +%= 1;
         to_process -%= 1;
       };
@@ -888,6 +906,19 @@ module {
       var nodes_freeSpace = state.new_nodes_freeSpace;
       var leaves_region = state.leaves_region;
       var leaves_freeSpace = state.leaves_freeSpace;
+    };
+  };
+
+  /// Zero the bytes in `[from, to)` of `region`. No-op if `from >= to`.
+  func zeroRange(region : Region.Region, from : Nat64, to : Nat64) {
+    var i = from;
+    while (i +% 8 <= to) {
+      region.storeNat64(i, 0);
+      i +%= 8;
+    };
+    while (i < to) {
+      region.storeNat8(i, 0);
+      i +%= 1;
     };
   };
 
