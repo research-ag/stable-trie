@@ -45,7 +45,8 @@ module {
   /// - `aridity : Nat` — children per non-root internal node; one of
   ///   `2, 4, 16, 256`.
   /// - `root_aridity : ?Nat` — children of the root node (must be a power
-  ///   of 2 ≥ `aridity`); `null` defaults to `aridity`.
+  ///   of `aridity`, at most `2 ** (8 * key_size)`); `null` defaults to
+  ///   `aridity`.
   /// - `key_size : Nat` — fixed key byte length, `1 ≤ key_size ≤ 8191`.
   /// - `value_size : Nat` — fixed value byte length, `≥ 0`.
   public type BaseArgs = {

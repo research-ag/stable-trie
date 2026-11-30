@@ -73,7 +73,8 @@ module {
   ///   keys.
   /// - `root_aridity : ?Nat` — children of the root node. `null` defaults
   ///   to `aridity`; a higher value collapses several upper levels into
-  ///   the root, saving memory when those levels are dense.
+  ///   the root, saving memory when those levels are dense. Must be a
+  ///   power of `aridity`.
   /// - `key_size : Nat` — byte length of every key (constant for the life
   ///   of the map). At most `8191`.
   /// - `value_size : Nat` — byte length of every value. `0` makes the map
@@ -377,9 +378,8 @@ module {
   ///
   /// Start an incremental pointer-size migration. Returns `null` if the
   /// resize cannot proceed (invalid pointer size; current node/leaf count
-  /// wouldn't fit; the change would alter `leaf_size`; or growing while
-  /// the empty-leaves free list is non-empty). On success, no nodes have
-  /// been migrated yet — call `stepResize` to do the work.
+  /// wouldn't fit; the change would alter `leaf_size`). On success, no
+  /// nodes have been migrated yet — call `stepResize` to do the work.
   public let beginResize : (self : Map, new_pointer_size : Nat) -> ?ResizeState = Trie.beginResize;
 
   /// `stepResize(state : ResizeState, batch_size : Nat) : Bool`

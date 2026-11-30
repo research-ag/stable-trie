@@ -96,7 +96,7 @@ module {
   /// + `pointer_size` — bytes for internal pointers (2, 3, 4, 5, 6, 8).
   /// + `aridity` — children per non-root internal node (2, 4, 16, 256).
   /// + `root_aridity` — children for the root node, or `null` to default
-  ///   to `aridity`.
+  ///   to `aridity`. Must be a power of `aridity`.
   /// + `key_size` — byte length of every key (at most `8191`).
   /// + `value_size` — byte length of every value (`0` makes it a set).
   public func empty(args : Args) : Enumeration = Trie.empty({
