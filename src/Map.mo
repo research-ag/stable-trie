@@ -74,7 +74,14 @@
 /// that is not below `total_leaf_count`. They do NOT detect an in-range
 /// index whose entry has been removed; that takes a trie descent (an
 /// in-range index `i` is live iff `lookupLeaf(keyAt(i))` returns index
-/// `i`). Each function's doc says what it does with such an index.
+/// `i`). Each function's doc says what it does with such an index. Even
+/// then, a stale index cannot damage the map itself: the free list keeps
+/// its links in the key bytes of freed slots, which no value write
+/// reaches, so the worst a `setValueAt` through a stale index does is
+/// overwrite the value of the entry that reused the slot. (A map created
+/// by version 0.2.0 with `key_size < pointer_size` gets these links at its
+/// first pointer-size resize; until then its links are `pointer_size`
+/// bytes wide and reach into the value bytes of freed slots.)
 ///
 /// A `Map` value can live directly inside a `persistent actor` — there is
 /// no `share`/`unshare` round-trip. A plain `let` binding is enough; the
@@ -396,8 +403,8 @@ module {
   /// Traps if `index >= memoryStats().total_leaf_count`. Does not detect
   /// the index of a removed entry: if the leaf has been reused, this is the
   /// new entry's key; if it is still free, the result is meaningless (zero
-  /// bytes, except that the first `pointer_size` bytes of a free leaf may
-  /// hold a free-list link).
+  /// bytes, except that the first `min(pointer_size, key_size)` bytes of a
+  /// free leaf may hold a free-list link).
   ///
   /// Runtime: O(1) accesses to stable memory.
   public func keyAt(self : Map, index : Nat) : Blob {
@@ -411,9 +418,7 @@ module {
   /// Traps if `index >= memoryStats().total_leaf_count`. Does not detect
   /// the index of a removed entry: if the leaf has been reused, this is the
   /// new entry's value; if it is still free, the result is meaningless
-  /// (zero bytes, except that the first `pointer_size` bytes of a free leaf
-  /// may hold a free-list link, which reaches into the value when
-  /// `key_size < pointer_size`).
+  /// (zero bytes, unless a `setValueAt` through a stale index wrote it).
   ///
   /// Runtime: O(1) accesses to stable memory.
   public func valueAt(self : Map, index : Nat) : Blob {
@@ -429,12 +434,15 @@ module {
   /// Traps if `index >= memoryStats().total_leaf_count` or if
   /// `value.size() != value_size`.
   ///
-  /// The caller MUST NOT pass the index of a removed entry; this is not
-  /// detected. If the leaf has been reused, the write overwrites the new
-  /// entry's value. If it is still free, the write lands in a leaf on the
-  /// free list: that can corrupt the free list when
-  /// `key_size < pointer_size` (now, or after a later resize to a larger
-  /// pointer size); otherwise it is overwritten when the leaf is reused.
+  /// The index of a removed entry is not detected. The map stays intact,
+  /// but the data may not: if the leaf has been reused, the write
+  /// overwrites the new entry's value; if it is still free, the write lands
+  /// in the value bytes of the free leaf, which are overwritten when the
+  /// leaf is reused. The free list is never affected, because its links
+  /// lie in the key bytes, at every pointer size. (Except in a map created
+  /// by version 0.2.0 with `key_size < pointer_size` that has not been
+  /// resized since: there the links reach into the value, and such a write
+  /// can corrupt the free list. See the module doc.)
   ///
   /// Runtime: O(1) accesses to stable memory.
   public func setValueAt(self : Map, index : Nat, value : Blob) {

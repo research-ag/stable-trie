@@ -12,7 +12,11 @@
 //      last-in-first-out by every insertion path, before any fresh index;
 //   D. indexes survive a pointer-size resize (`beginResize` to
 //      `completeResize`) with keys and values intact, and the free list
-//      keeps its order.
+//      keeps its order;
+//   E. a `setValueAt` through the stale index of a removed entry cannot
+//      damage the map, even when key_size < pointer_size;
+//   F. a map from 0.2.0, whose free-list links are `pointer_size` bytes
+//      wide, reads as is and moves to the narrow links at its next resize.
 //
 // The traps on out-of-range indexes are covered by map_leaf_trap.test.mo.
 
@@ -25,6 +29,7 @@ import VarArray "mo:core/VarArray";
 import Seiran128 "mo:prng/Seiran128";
 
 import Map "../src/Map";
+import LinkedList "../src/internal/linked-list";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
@@ -34,8 +39,9 @@ import Map "../src/Map";
 // chain and moves the other's leaf pointer up to the top. The first
 // `size - 1` bytes are `j` times an odd constant mod 2^(8 (size - 1)), a
 // bijection, so keys are distinct for `j < 2^(8 (size - 1))` and spread
-// over the root.
+// over the root. A 1-byte key is just `i`, for `i < 256`.
 func keyOf(size : Nat, i : Nat) : Blob {
+  if (size == 1) return [(i % 256).toNat8()].toBlob();
   let bits = 8 * (size - 1 : Nat);
   let h = ((i / 2) * 0x9E37_79B1) % (2 ** bits);
   Array.tabulate<Nat8>(
@@ -575,3 +581,155 @@ do {
     };
   };
 };
+
+// ─── E. A stale setValueAt cannot damage the map ───────────────────────────
+//
+// For configurations with key_size < pointer_size, where free-list links
+// `pointer_size` bytes wide would reach into the value: free many leaves,
+// write all-ones values through their (stale) indexes, resize, write again,
+// then insert new keys. They must take the freed leaves in LIFO order, and
+// every live entry must be intact.
+
+func staleWrites(key_size : Nat, value_size : Nat, pointer_size : Nat, resize_to : ?Nat, N : Nat) {
+  var m = Map.empty({
+    pointer_size;
+    aridity = 4;
+    root_aridity = null;
+    key_size;
+    value_size;
+  });
+  let total = N + 2 * (N / 3) + 5; // enough keys to drain the free list
+  let model = newModel(key_size, value_size, total);
+  for (k in Nat_.range(0, N)) {
+    let (_, i) = m.insertLeaf(keyOf(key_size, k), valueOf(value_size, k, 0));
+    noteInsert(model, k, i, 0);
+  };
+  // Free two keys in three, from the top, so the list is deep and its
+  // order unrelated to the indexes.
+  var k = N;
+  while (k > 0) {
+    k -= 1;
+    if (k % 3 != 0) {
+      assert m.delete(keyOf(key_size, k));
+      noteDelete(model, k);
+    };
+  };
+  let ones = Array.repeat<Nat8>(0xff, value_size).toBlob();
+  for (i in model.free.values()) m.setValueAt(i, ones);
+  checkModel(m, model);
+
+  switch resize_to {
+    case (?ps) {
+      m := resize(m, ps, 3);
+      checkModel(m, model);
+      for (i in model.free.values()) m.setValueAt(i, ones);
+    };
+    case null {};
+  };
+
+  // The freed leaves are reused LIFO, then fresh ones follow.
+  for (k in Nat_.range(N, total)) {
+    let (added, i) = m.insertLeaf(keyOf(key_size, k), valueOf(value_size, k, 0));
+    assert added;
+    noteInsert(model, k, i, 0);
+  };
+  assert model.free.isEmpty();
+  checkModel(m, model);
+
+  // A write through a stale index whose leaf was reused hits the new entry.
+  let old = (N - 1 : Nat); // live, k % 3 == 0 for N = 3j + 1
+  let ?i = model.idx[old] else {
+    assert false;
+    loop {};
+  };
+  assert m.delete(keyOf(key_size, old));
+  noteDelete(model, old);
+  let (_, j) = m.insertLeaf(keyOf(key_size, old), valueOf(value_size, old, 9));
+  noteInsert(model, old, j, 9);
+  assert j == i; // the most recently freed leaf: its own
+  m.setValueAt(i, ones);
+  assert m.get(keyOf(key_size, old)) == ?ones;
+  model.salt[old] := 0;
+  m.setValueAt(i, valueOf(value_size, old, 0));
+  checkModel(m, model);
+};
+
+// (key_size, value_size, pointer_size, resize to, N); N = 3j + 1.
+staleWrites(1, 3, 2, ?4, 148); // link width 1; leaf_size 4
+staleWrites(1, 1, 4, null, 148); // width 1; leaf padded to 4 bytes
+staleWrites(2, 4, 4, ?6, 301); // width 2 at pointer sizes 4 and 6
+staleWrites(2, 6, 2, ?4, 301); // width 2 = pointer_size, then 2 < 4
+staleWrites(3, 5, 4, ?8, 301);
+staleWrites(7, 3, 8, null, 301); // width 7, the only 7-byte links
+staleWrites(4, 4, 2, ?4, 301); // key_size >= pointer_size throughout
+
+// ─── F. Maps from 0.2.0 ─────────────────────────────────────────────────────
+//
+// Version 0.2.0 built the leaf free list with links `pointer_size` bytes
+// wide. Such a map keeps that width until its next resize. Its links agree
+// byte for byte with the narrow ones (the bytes past key_size are zero), and
+// the resize switches the list to the narrow width; from then on a stale
+// `setValueAt` cannot reach the links.
+
+func legacyWalk(key_size : Nat, value_size : Nat, pointer_size : Nat, resize_to : Nat, N : Nat) {
+  let fresh = Map.empty({
+    pointer_size;
+    aridity = 4;
+    root_aridity = null;
+    key_size;
+    value_size;
+  });
+  // The map as 0.2.0 would have created it.
+  var m : Map.Map = {
+    fresh with
+    empty_leaves_list = LinkedList.empty(0, fresh.leaf_size, pointer_size.toNat64());
+    var leaf_count = fresh.leaf_count;
+    var node_count = fresh.node_count;
+    var nodes_region = fresh.nodes_region;
+    var nodes_freeSpace = fresh.nodes_freeSpace;
+    var leaves_region = fresh.leaves_region;
+    var leaves_freeSpace = fresh.leaves_freeSpace;
+  };
+  assert fresh.empty_leaves_list.pointer_size == Nat_.min(key_size, pointer_size);
+  assert m.empty_leaves_list.pointer_size == pointer_size;
+
+  let total = N + 2 * (N / 3) + 5;
+  let model = newModel(key_size, value_size, total);
+  for (k in Nat_.range(0, N)) {
+    let (_, i) = m.insertLeaf(keyOf(key_size, k), valueOf(value_size, k, 0));
+    noteInsert(model, k, i, 0);
+  };
+  var k = N;
+  while (k > 0) {
+    k -= 1;
+    if (k % 3 != 0) {
+      assert m.delete(keyOf(key_size, k));
+      noteDelete(model, k);
+    };
+  };
+  // The wide links leave the value bytes of every free leaf zero, as the
+  // narrow ones do.
+  for (i in model.free.values()) assert m.valueAt(i) == zeros(value_size);
+  checkModel(m, model);
+
+  m := resize(m, resize_to, 3);
+  assert m.empty_leaves_list.pointer_size == Nat_.min(key_size, resize_to);
+  checkModel(m, model);
+  let ones = Array.repeat<Nat8>(0xff, value_size).toBlob();
+  for (i in model.free.values()) m.setValueAt(i, ones);
+
+  // The links written by the old width are read by the new one: the freed
+  // leaves come back LIFO, then fresh ones follow.
+  for (k in Nat_.range(N, total)) {
+    let (added, i) = m.insertLeaf(keyOf(key_size, k), valueOf(value_size, k, 0));
+    assert added;
+    noteInsert(model, k, i, 0);
+  };
+  assert model.free.isEmpty();
+  checkModel(m, model);
+};
+
+// (key_size, value_size, pointer_size, resize to, N); N = 3j + 1.
+legacyWalk(2, 6, 4, 8, 301); // links 4 wide, then 2
+legacyWalk(1, 3, 2, 4, 148); // links 2 wide, then 1
+legacyWalk(3, 5, 4, 6, 301); // links 4 wide, then 3
