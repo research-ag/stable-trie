@@ -30,9 +30,51 @@
 /// - `delete(k)`         — returns `Bool` (true if key was present)
 /// - `take(k)`           — returns previous value `?V`
 ///
+/// By leaf index (see "Leaf indexes" below):
+/// - `insertLeaf(k, v)`  — like `insert`; returns `(Bool, Nat)` (true if
+///   new, leaf index)
+/// - `lookupLeaf(k)`     — like `get`; returns `?(V, Nat)` (value, leaf index)
+/// - `keyAt(i)`          — key of the entry at leaf index `i`
+/// - `valueAt(i)`        — value of the entry at leaf index `i`
+/// - `setValueAt(i, v)`  — overwrites the value at leaf index `i`
+///
 /// Each write op that can hit pointer-size overflow has a `*Checked` variant
-/// returning `Result.Result<_, { #LimitExceeded }>`. `replace` cannot
-/// overflow (it never creates a new leaf), so there is no `replaceChecked`.
+/// returning `Result.Result<_, { #LimitExceeded }>`. `replace` and
+/// `setValueAt` cannot overflow (they never create a new leaf), so they
+/// have no `*Checked` variant.
+///
+/// Leaf indexes. Every entry occupies one fixed-size slot (a "leaf") in
+/// the leaves region, and the number of that slot is the entry's leaf
+/// index. `insertLeaf` and `lookupLeaf` return it; `keyAt`, `valueAt` and
+/// `setValueAt` take it and reach the entry in O(1), without descending the
+/// trie. Indexes are `Nat`s, as in `Enumeration`.
+///
+/// An entry gets its leaf index when its key is inserted and keeps it for
+/// as long as the key stays in the map:
+/// - leaves never move, so overwriting the entry's value and inserting or
+///   removing OTHER keys leave the index unchanged;
+/// - a pointer-size resize (`beginResize` … `completeResize`) leaves it
+///   unchanged too: the leaves region is not touched, and every pointer
+///   keeps its numeric value.
+///
+/// Removing the key ends the life of its index. The slot is zeroed and
+/// pushed onto a last-in-first-out free list, and the next insertion of a
+/// new key takes the most recently freed slot. A fresh index (the next one
+/// counting up from 0) is handed out only when the free list is empty. An
+/// index kept past the removal of its key is stale: it names a free slot,
+/// or, later, whichever entry reused the slot. A key that is removed and
+/// inserted again gets whatever slot is on top of the free list then, not
+/// necessarily its old one. Unlike in `Enumeration`, the indexes say
+/// nothing about insertion order, and the ones in use need not be
+/// contiguous.
+///
+/// Every index handed out is below `memoryStats().total_leaf_count` (the
+/// number of slots ever allocated), which is at most
+/// `2 ** (8 * pointer_size - 1)`. The by-index functions trap on an index
+/// that is not below `total_leaf_count`. They do NOT detect an in-range
+/// index whose entry has been removed; that takes a trie descent (an
+/// in-range index `i` is live iff `lookupLeaf(keyAt(i))` returns index
+/// `i`). Each function's doc says what it does with such an index.
 ///
 /// A `Map` value can live directly inside a `persistent actor` — there is
 /// no `share`/`unshare` round-trip. A plain `let` binding is enough; the
@@ -45,6 +87,7 @@ import _Nat64 "mo:core/Nat64"; // enables `Nat64.toNat()` dot notation
 import _Region "mo:core/Region"; // enables `region.storeBlob(...)` dot notation
 import Result "mo:core/Result";
 import Types "mo:core/Types";
+import Prim "mo:prim";
 
 import Trie "internal/trie";
 import Layout "internal/layout";
@@ -306,6 +349,100 @@ module {
     };
   };
 
+  // ─── Leaf indexes ─────────────────────────────────────────────────────────
+  //
+  // See "Leaf indexes" in the module doc for the lifetime of an index, how
+  // freed indexes are reused, and the bounds checks. The guarantees rest on
+  // `internal/trie.mo`: leaves never move (`newLeaf` writes only the leaf
+  // it hands out, and trie restructuring moves leaf pointers, not leaves),
+  // `removeRec` above zeroes a removed leaf and pushes it onto the LIFO
+  // `empty_leaves_list`, which `newLeaf` pops before allocating a fresh
+  // leaf, and the resize rewrites only the nodes region, copying every
+  // pointer's numeric value.
+
+  /// Insert or overwrite `(key, value)`, like `insertChecked`, and also
+  /// return the entry's leaf index. Returns `#err(#LimitExceeded)` on
+  /// overflow; on success returns `(was-new, index)`. Overwriting an
+  /// existing entry keeps its index.
+  ///
+  /// Runtime: O(key_size) accesses to stable memory.
+  public func insertLeafChecked(self : Map, key : Blob, value : Blob) : Result.Result<(Bool, Nat), { #LimitExceeded }> {
+    let ?(added, leaf) = self.put_(key) else return #err(#LimitExceeded);
+    self.setValue(leaf, value);
+    #ok(added, leaf.toNat());
+  };
+
+  /// Insert or overwrite `(key, value)`, like `insert`, and also return the
+  /// entry's leaf index: `(was-new, index)`. Overwriting an existing entry
+  /// keeps its index; a new entry takes the most recently freed leaf, or a
+  /// fresh one if no leaf is free. Traps if the pointer-size limit is
+  /// reached.
+  public func insertLeaf(self : Map, key : Blob, value : Blob) : (Bool, Nat) {
+    let (added, leaf) = self.putOrTrap(key);
+    self.setValue(leaf, value);
+    (added, leaf.toNat());
+  };
+
+  /// `lookupLeaf(self : Map, key : Blob) : ?(Blob, Nat)`
+  ///
+  /// Look up `key`, like `get`, and also return the entry's leaf index:
+  /// `?(value, index)`, or `null` if the key is not present.
+  ///
+  /// Runtime: O(key_size) accesses to stable memory.
+  public let lookupLeaf : (self : Map, key : Blob) -> ?(Blob, Nat) = Trie.lookup;
+
+  /// Read the key of the entry at leaf index `index`.
+  ///
+  /// Traps if `index >= memoryStats().total_leaf_count`. Does not detect
+  /// the index of a removed entry: if the leaf has been reused, this is the
+  /// new entry's key; if it is still free, the result is meaningless (zero
+  /// bytes, except that the first `pointer_size` bytes of a free leaf may
+  /// hold a free-list link).
+  ///
+  /// Runtime: O(1) accesses to stable memory.
+  public func keyAt(self : Map, index : Nat) : Blob {
+    let i = index.toNat64();
+    if (i >= self.leaf_count) Prim.trap("Map.keyAt: index out of bounds");
+    self.getKey(i);
+  };
+
+  /// Read the value of the entry at leaf index `index`.
+  ///
+  /// Traps if `index >= memoryStats().total_leaf_count`. Does not detect
+  /// the index of a removed entry: if the leaf has been reused, this is the
+  /// new entry's value; if it is still free, the result is meaningless
+  /// (zero bytes, except that the first `pointer_size` bytes of a free leaf
+  /// may hold a free-list link, which reaches into the value when
+  /// `key_size < pointer_size`).
+  ///
+  /// Runtime: O(1) accesses to stable memory.
+  public func valueAt(self : Map, index : Nat) : Blob {
+    let i = index.toNat64();
+    if (i >= self.leaf_count) Prim.trap("Map.valueAt: index out of bounds");
+    self.getValue(i);
+  };
+
+  /// Overwrite the value of the entry at leaf index `index`. The key and
+  /// the index are unchanged. Cannot overflow — never allocates a new
+  /// leaf — and therefore has no `*Checked` variant.
+  ///
+  /// Traps if `index >= memoryStats().total_leaf_count` or if
+  /// `value.size() != value_size`.
+  ///
+  /// The caller MUST NOT pass the index of a removed entry; this is not
+  /// detected. If the leaf has been reused, the write overwrites the new
+  /// entry's value. If it is still free, the write lands in a leaf on the
+  /// free list: that can corrupt the free list when
+  /// `key_size < pointer_size` (now, or after a later resize to a larger
+  /// pointer size); otherwise it is overwritten when the leaf is reused.
+  ///
+  /// Runtime: O(1) accesses to stable memory.
+  public func setValueAt(self : Map, index : Nat, value : Blob) {
+    let i = index.toNat64();
+    if (i >= self.leaf_count) Prim.trap("Map.setValueAt: index out of bounds");
+    self.setValue(i, value);
+  };
+
   // ─── Iteration & misc ─────────────────────────────────────────────────────
   //
   // All iteration is in key-sorted (Blob.compare) order.
@@ -376,10 +513,11 @@ module {
   /// `beginResize(self : Map, new_pointer_size : Nat) : ?ResizeState`
   ///
   /// Start an incremental pointer-size migration. Returns `null` if the
-  /// resize cannot proceed (invalid pointer size; current node/leaf count
-  /// wouldn't fit; the change would alter `leaf_size`; or growing while
-  /// the empty-leaves free list is non-empty). On success, no nodes have
-  /// been migrated yet — call `stepResize` to do the work.
+  /// resize cannot proceed (invalid pointer size; same as the current
+  /// pointer size; current node/leaf count wouldn't fit; or the change
+  /// would alter `leaf_size`). Freed leaves waiting in the free list do not
+  /// stop a resize, in either direction. On success, no nodes have been
+  /// migrated yet — call `stepResize` to do the work.
   public let beginResize : (self : Map, new_pointer_size : Nat) -> ?ResizeState = Trie.beginResize;
 
   /// `stepResize(state : ResizeState, batch_size : Nat) : Bool`
@@ -396,5 +534,7 @@ module {
   /// has not yet returned `true`. The returned Map shares the now-rewritten
   /// regions with the original; the caller must stop using the original
   /// reference (typically by holding the Map in a `var` and reassigning).
+  /// Leaf indexes carry over: every entry has the same index in the
+  /// returned Map, and freed leaves are reused in the same order.
   public let completeResize : (state : ResizeState) -> Map = Trie.completeResize;
 };

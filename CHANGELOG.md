@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add access by leaf index to `Map`: `insertLeaf` and `insertLeafChecked` (like `insert`, plus the index), `lookupLeaf` (like `get`, plus the index), `keyAt`, `valueAt` and `setValueAt`. An entry keeps its index while it lives, including across a pointer-size resize; freed indexes are reused last-in-first-out. See the README.
+- No change to the stored state: a `Map` or `Enumeration` from 0.2.0 is used as is.
+- Fix the `Map.beginResize` doc comment: freed leaves on the free list do not prevent a resize.
 - Bug fix: shrinking the pointer size (`beginResize` / `stepResize` / `completeResize` to a smaller `pointer_size`) left the old layout's bytes past the new end of the nodes region in place. Nodes allocated after the resize were placed there and started with leftover child pointers, so iteration could yield phantom entries and inserts could trap. Lookups of the keys present were not affected. `stepResize` now zeroes those bytes as it goes. A `Map` or `Enumeration` already shrunk by an earlier version keeps them: nodes it has allocated there since may hold phantom children, which only a rebuild removes, and nodes it allocates later still start on leftover bytes.
 
 ## 0.2.0
