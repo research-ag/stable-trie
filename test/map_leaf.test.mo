@@ -16,7 +16,9 @@
 //   E. a `setValueAt` through the stale index of a removed entry cannot
 //      damage the map, even when key_size < pointer_size;
 //   F. a map from 0.2.0, whose free-list links are `pointer_size` bytes
-//      wide, reads as is and moves to the narrow links at its next resize.
+//      wide, reads as is and moves to the narrow links at its next resize;
+//   G. all of this holds for every pointer-size resize: each ordered pair
+//      of pointer sizes, there and back, for a range of key and value sizes.
 //
 // The traps on out-of-range indexes are covered by map_leaf_trap.test.mo.
 
@@ -733,3 +735,164 @@ func legacyWalk(key_size : Nat, value_size : Nat, pointer_size : Nat, resize_to 
 legacyWalk(2, 6, 4, 8, 301); // links 4 wide, then 2
 legacyWalk(1, 3, 2, 4, 148); // links 2 wide, then 1
 legacyWalk(3, 5, 4, 6, 301); // links 4 wide, then 3
+
+// ─── G. Every pointer-size resize ───────────────────────────────────────────
+//
+// For every ordered pair of pointer sizes and a range of key and value
+// sizes: a map with freed leaves, written to through their stale indexes,
+// is resized, refilled, freed again and resized back. A resize that would
+// change `leaf_size` (a padded set growing) is refused and changes nothing.
+// After every step: each live key keeps its index, key and value; the free
+// list's links are `min(pointer_size, key_size)` bytes wide; iteration sees
+// exactly the live entries (no phantom entries after a shrink); and new
+// keys take the freed leaves LIFO, then fresh ones. Only even key numbers
+// are used, so keys spread over the trie without chains of single-child
+// nodes, and pointer size 1 (128 addresses) holds them.
+
+func iterated(m : Map.Map) : Nat {
+  var n = 0;
+  for (_ in m.keys()) n += 1;
+  n;
+};
+
+func checkAll(m : Map.Map, model : Model) {
+  checkModel(m, model);
+  assert iterated(m) == m.size();
+  assert m.empty_leaves_list.pointer_size == Nat_.min(m.pointer_size, model.key_size);
+};
+
+func resizeRoundTrip(key_size : Nat, value_size : Nat, from : Nat, to : Nat) {
+  let N = if (key_size == 1 or from == 1 or to == 1) 70 else 100;
+  let total = N + 2 * (N / 3) + 5;
+  let model = newModel(key_size, value_size, 2 * total); // key numbers 2t
+  var m = Map.empty({
+    pointer_size = from;
+    aridity = 4;
+    root_aridity = null;
+    key_size;
+    value_size;
+  });
+  func insert(t : Nat, salt : Nat) {
+    let (added, i) = m.insertLeaf(keyOf(key_size, 2 * t), valueOf(value_size, 2 * t, salt));
+    assert added;
+    noteInsert(model, 2 * t, i, salt);
+  };
+  func delete(t : Nat) {
+    assert m.delete(keyOf(key_size, 2 * t));
+    noteDelete(model, 2 * t);
+  };
+  let ones = Array.repeat<Nat8>(0xff, value_size).toBlob();
+  func staleWrites() {
+    for (i in model.free.values()) m.setValueAt(i, ones);
+  };
+
+  for (t in Nat_.range(0, N)) insert(t, 0);
+  var t = N;
+  while (t > 0) {
+    t -= 1;
+    if (t % 3 != 0) delete(t);
+  };
+  staleWrites();
+  checkAll(m, model);
+
+  if (to > Nat_.max(key_size + value_size, from)) {
+    switch (m.beginResize(to)) {
+      case null {};
+      case _ assert false;
+    };
+    checkAll(m, model);
+    return;
+  };
+
+  m := resize(m, to, 3);
+  checkAll(m, model);
+  staleWrites();
+  for (t in Nat_.range(N, total)) insert(t, 0);
+  assert model.free.isEmpty();
+  checkAll(m, model);
+
+  // Free every fourth key again, resize back, and reuse the leaves.
+  t := total;
+  while (t > 0) {
+    t -= 1;
+    if (t % 4 == 1 and model.idx[2 * t] != null) delete(t);
+  };
+  staleWrites();
+  m := resize(m, from, 3);
+  checkAll(m, model);
+  staleWrites();
+  for (t in Nat_.range(0, total)) {
+    if (t % 4 == 1 and model.idx[2 * t] == null) insert(t, 1);
+  };
+  assert model.free.isEmpty();
+  checkAll(m, model);
+};
+
+let pointerSizes = [1, 2, 3, 4, 5, 6, 8];
+// (key_size, value_size); value_size 0 is a set, padded to pointer_size.
+for ((key_size, value_size) in [(1, 0), (1, 3), (2, 0), (2, 6), (3, 5), (4, 4), (5, 1), (7, 3), (8, 0), (8, 2)].values()) {
+  for (from in pointerSizes.values()) {
+    for (to in pointerSizes.values()) {
+      if (from != to) resizeRoundTrip(key_size, value_size, from, to);
+    };
+  };
+};
+
+// The boundary: pointer size 1 addresses 128 leaves. A map with exactly 128
+// leaves shrinks to it and is then full; with 129 the shrink is refused.
+do {
+  let key_size = 1;
+  let value_size = 1;
+  let model = newModel(key_size, value_size, 256);
+  var m = Map.empty({
+    pointer_size = 2;
+    aridity = 4;
+    root_aridity = null;
+    key_size;
+    value_size;
+  });
+  for (t in Nat_.range(0, 128)) {
+    let (_, i) = m.insertLeaf(keyOf(key_size, 2 * t), valueOf(value_size, 2 * t, 0));
+    noteInsert(model, 2 * t, i, 0);
+  };
+  let extra = keyOf(key_size, 1);
+  let (_, i) = m.insertLeaf(extra, valueOf(value_size, 1, 0));
+  noteInsert(model, 1, i, 0);
+  switch (m.beginResize(1)) {
+    case null {};
+    case _ assert false;
+  };
+  // Removing a key frees a leaf but does not lower `total_leaf_count`.
+  assert m.delete(extra);
+  noteDelete(model, 1);
+  switch (m.beginResize(1)) {
+    case null {};
+    case _ assert false;
+  };
+  checkAll(m, model);
+
+  // A fresh map with exactly 128 leaves: the highest index, 127, fits.
+  let model2 = newModel(key_size, value_size, 256);
+  m := Map.empty({
+    pointer_size = 2;
+    aridity = 4;
+    root_aridity = null;
+    key_size;
+    value_size;
+  });
+  for (t in Nat_.range(0, 128)) {
+    let (_, i) = m.insertLeaf(keyOf(key_size, 2 * t), valueOf(value_size, 2 * t, 0));
+    noteInsert(model2, 2 * t, i, 0);
+  };
+  m := resize(m, 1, 5);
+  checkAll(m, model2);
+  assert m.insertLeafChecked(extra, valueOf(value_size, 1, 0)) == #err(#LimitExceeded);
+  // A freed leaf is reused even when the map is full.
+  assert m.delete(keyOf(key_size, 254));
+  noteDelete(model2, 254);
+  let (added, j) = m.insertLeaf(extra, valueOf(value_size, 1, 0));
+  assert added;
+  noteInsert(model2, 1, j, 0);
+  assert j == 127;
+  checkAll(m, model2);
+};
