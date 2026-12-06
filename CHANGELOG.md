@@ -1,6 +1,6 @@
 # Stable-trie changelog
 
-## Unreleased
+## 0.2.1
 
 - Add access by leaf index to `Map`: `insertLeaf` and `insertLeafChecked` (like `insert`, plus the index), `lookupLeaf` (like `get`, plus the index), `keyAt`, `valueAt` and `setValueAt`. An entry keeps its index while it lives, including across a pointer-size resize; freed indexes are reused last-in-first-out. See the README.
 - No change to the stored state: a `Map` or `Enumeration` from 0.2.0 is used as is.
