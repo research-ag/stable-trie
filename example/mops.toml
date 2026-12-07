@@ -9,4 +9,4 @@ promtracker = "1.0.2"
 core = "2.7.2"
 
 [toolchain]
-moc = "2.2.7"
+moc = "2.2.5"
