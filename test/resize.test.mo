@@ -413,3 +413,72 @@ do {
   assert p_now.size() == N3 + 1;
   assert p_now.get(keyOf(N3)) == ?valueOf(N3);
 };
+
+// ─── Shrinking leaves no stale bytes behind ───────────────────────────────
+//
+// Shrinking moves every node to a lower offset, which frees the bytes from
+// the new end of the used nodes region to the old one. Nodes allocated after
+// the resize are placed there, and `newInternalNode` relies on fresh nodes
+// being zero. Leftover old bytes would give the new nodes phantom children:
+// iteration would yield more entries than `size()`, or an insert would trap.
+// Lookups of the keys present would still work, so the checks below iterate.
+
+// Keys spread over the whole key space (`i` times an odd constant, a
+// bijection mod 2^32), so new nodes land on all kinds of leftover bytes.
+func spreadKey(i : Nat) : Blob {
+  let x = (i * 0x9e37_79b1) % 0x1_0000_0000;
+  Array.toBlob([
+    (x / 16777216).toNat8(),
+    ((x / 65536) % 256).toNat8(),
+    ((x / 256) % 256).toNat8(),
+    (x % 256).toNat8(),
+  ]);
+};
+
+func shrinkThenInsert(from_ps : Nat, to_ps : Nat, batch : Nat, n : Nat) {
+  var sm : Map.Map = Map.empty({
+    pointer_size = from_ps;
+    aridity = 4;
+    root_aridity = null;
+    key_size = 4;
+    value_size = 4;
+  });
+  for (i in Nat_.range(0, n)) {
+    sm.add(spreadKey(i), valueOf(i));
+  };
+  let old_end = sm.root_size +% (sm.node_count -% 1) *% sm.node_size;
+
+  sm := resize(sm, to_ps, batch);
+  let new_end = sm.root_size +% (sm.node_count -% 1) *% sm.node_size;
+  assert new_end < old_end;
+  // Every byte the old layout used past the new end is zero.
+  let freed = Nat64.toNat(old_end -% new_end);
+  assert sm.nodes_region.loadBlob(new_end, freed) == Array.repeat<Nat8>(0, freed).toBlob();
+
+  // New keys allocate nodes in the freed bytes.
+  for (i in Nat_.range(n, 2 * n)) {
+    sm.add(spreadKey(i), valueOf(i));
+  };
+  assert sm.size() == 2 * n;
+  var count = 0;
+  for ((k, v) in sm.entries()) {
+    assert sm.get(k) == ?v;
+    count += 1;
+  };
+  assert count == 2 * n;
+  for (i in Nat_.range(0, 2 * n)) {
+    assert sm.get(spreadKey(i)) == ?valueOf(i);
+  };
+};
+
+shrinkThenInsert(4, 2, 7, 600);
+shrinkThenInsert(8, 2, 1, 600); // one node per stepResize call
+shrinkThenInsert(3, 2, 13, 600);
+shrinkThenInsert(8, 4, 100_000, 600); // one call does all
+shrinkThenInsert(4, 3, 5, 600);
+// Tiny tries, where the new and the old range of a node can overlap the
+// freed bytes: only the root (1 key), and the root plus one node (4 keys).
+shrinkThenInsert(4, 2, 1, 1);
+shrinkThenInsert(8, 1, 1, 1);
+shrinkThenInsert(8, 3, 1, 4);
+shrinkThenInsert(4, 2, 100, 4);
