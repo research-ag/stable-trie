@@ -11,6 +11,8 @@
 
 import Blob "mo:core/Blob";
 import Nat8 "mo:core/Nat8";
+import _Nat64 "mo:core/Nat64"; // dot notation on Nat64
+import _Region "mo:core/Region"; // dot notation on `nodes_region`
 import Nat_ "mo:core/Nat";
 
 import Array "mo:core/Array";
@@ -155,5 +157,71 @@ do {
   assert en.pointer_size == 2;
   for (i in Nat_.range(0, live)) {
     assert en.lookup(keyOfE(i)) == ?(valOfE(i), i);
+  };
+};
+
+// ─── Shrinking leaves no stale bytes behind ────────────────────────────────
+//
+// As in resize.test.mo: after a shrink, nodes allocated in the bytes the old
+// layout used must start out zero, or they get phantom children, which
+// iteration would yield.
+
+do {
+  // Keys spread over the whole key space (`i` times an odd constant, a
+  // bijection mod 2^32), so new nodes land on all kinds of leftover bytes.
+  func keyOf4(i : Nat) : Blob {
+    let x = (i * 0x9e37_79b1) % 0x1_0000_0000;
+    Array.toBlob([
+      (x / 16777216).toNat8(),
+      ((x / 65536) % 256).toNat8(),
+      ((x / 256) % 256).toNat8(),
+      (x % 256).toNat8(),
+    ]);
+  };
+  func valOf4(i : Nat) : Blob = Array.toBlob([(i % 256).toNat8(), 0, 0, (i / 256).toNat8()]);
+
+  // (from, to, batch, keys); 1 key: only the root; 4 keys: one more node.
+  for ((from_ps, to_ps, batch, n) in [(4, 2, 7, 600), (8, 2, 1, 600), (3, 2, 13, 600), (4, 2, 1, 1), (8, 3, 1, 4)].values()) {
+    var es : Enumeration.Enumeration = Enumeration.empty({
+      pointer_size = from_ps;
+      aridity = 4;
+      root_aridity = null;
+      key_size = 4;
+      value_size = 4;
+    });
+    for (i in Nat_.range(0, n)) {
+      assert es.add(keyOf4(i), valOf4(i)) == i;
+    };
+    let old_end = es.root_size +% (es.node_count -% 1) *% es.node_size;
+
+    let state = switch (es.beginResize(to_ps)) {
+      case (?s) s;
+      case null { assert false; loop {} };
+    };
+    while (not Enumeration.stepResize(state, batch)) {};
+    es := Enumeration.completeResize(state);
+
+    let new_end = es.root_size +% (es.node_count -% 1) *% es.node_size;
+    assert new_end < old_end;
+    let freed = (old_end -% new_end).toNat();
+    assert es.nodes_region.loadBlob(new_end, freed) == Array.repeat<Nat8>(0, freed).toBlob();
+
+    for (i in Nat_.range(n, 2 * n)) {
+      assert es.add(keyOf4(i), valOf4(i)) == i;
+    };
+    assert es.size() == 2 * n;
+    var count = 0;
+    for ((k, v) in es.entries()) {
+      let ?(v2, _) = es.lookup(k) else {
+        assert false;
+        loop {};
+      };
+      assert v2 == v;
+      count += 1;
+    };
+    assert count == 2 * n;
+    for (i in Nat_.range(0, 2 * n)) {
+      assert es.lookup(keyOf4(i)) == ?(valOf4(i), i);
+    };
   };
 };

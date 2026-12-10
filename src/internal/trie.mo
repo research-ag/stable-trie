@@ -776,7 +776,8 @@ module {
   /// Migrate up to `batch_size` nodes. Returns `true` when every node has
   /// been migrated (after which `completeResize` should be called).
   /// Calling again after returning `true` is a no-op that still returns
-  /// `true`.
+  /// `true`. When shrinking, it also zeroes the bytes that the old layout
+  /// used past the end of the new one, node by node.
   public func stepResize(state : ResizeState, batch_size : Nat) : Bool {
     let region = state.nodes_region;
     let aridity_ = state.aridity_;
@@ -789,6 +790,16 @@ module {
     var to_process = if (remaining < batch64) remaining else batch64;
 
     if (state.shrinking) {
+      // The new layout's nodes end at `new_end`; the old layout's ended
+      // further right. The bytes in between are freed by the shrink and
+      // must end up zero: nodes allocated after the resize are placed
+      // there, and `newInternalNode` relies on fresh nodes being zero.
+      // After a node is migrated, its old bytes are never read again, so
+      // the part of its old range at or past `new_end` is zeroed right
+      // away. The old ranges tile the old layout, so this zeroes every
+      // freed byte, spread over the batches, and no new range is touched:
+      // they all lie below `new_end`.
+      let new_end = state.new_root_size +% (node_count -% 1) *% state.new_node_size;
       while (to_process > 0) {
         let node_idx = processed;
         let n_slots = if (node_idx == 0) root_aridity_ else aridity_;
@@ -802,6 +813,11 @@ module {
           let new_slot_offset = new_pos +% slot *% state.new_pointer_size_;
           writePointerN(region, state.new_pointer_size, new_slot_offset, value);
           slot +%= 1;
+        };
+
+        let old_end = old_pos +% n_slots *% state.old_pointer_size_;
+        if (old_end > new_end) {
+          zeroRange(region, if (old_pos > new_end) old_pos else new_end, old_end);
         };
 
         processed +%= 1;
@@ -914,6 +930,20 @@ module {
     } else {
       // ps == 1
       region.storeNat8(offset, natWrap8(nat64toNat(value)));
+    };
+  };
+
+  /// Zero the bytes `[from, to)` of `region`: 8 bytes at a time, then the
+  /// remaining 0 to 7 one by one.
+  func zeroRange(region : Region.Region, from : Nat64, to : Nat64) {
+    var pos = from;
+    while (to -% pos >= 8) {
+      region.storeNat64(pos, 0);
+      pos +%= 8;
+    };
+    while (pos < to) {
+      region.storeNat8(pos, 0);
+      pos +%= 1;
     };
   };
 };
