@@ -41,12 +41,12 @@ assert m.get(key(3)) == ?"\03";
 // The whole chain collapsed back into a single leaf below the root.
 assert m.memoryStats().used_node_count == 1;
 
-// Aridity 2 consumes one bit per level, so its keys are limited to 4096
-// bytes: the trie may be at most 2 ** 15 levels deep, because removal
+// Aridity 2 consumes one bit per level, so its keys are limited to 2048
+// bytes: the trie may be at most 2 ** 14 levels deep, because removal
 // recurses once per level. Keys that differ only in their last bit build
-// the deepest possible chain (32,767 levels), and removing one of them
+// the deepest possible chain (16,383 levels), and removing one of them
 // must not exhaust the stack.
-let key_size2 = 4096;
+let key_size2 = 2048;
 func key2(last : Nat8) : Blob = Array.tabulate<Nat8>(key_size2, func i = if (i + 1 == key_size2) last else 0).toBlob();
 let args2 = {
   pointer_size = 4;
@@ -68,4 +68,3 @@ assert m2.memoryStats().used_node_count == 1 + 8 * key_size2 - 1;
 assert m2.delete(key2(1));
 assert m2.delete(key2(0x80));
 assert m2.size() == 1 and m2.memoryStats().used_node_count == 1;
-

@@ -75,12 +75,13 @@ The trie constructor has two main configuration parameters affecting keys and va
 - The byte size of the values. Values of size 0 are allowed and turn the data structure into a set.
 
 Key size can be at most 8192 bytes, and key size plus value size can be at most 65536.
-With aridity 2, key size can be at most 4096 bytes, slightly more with a larger root aridity.
+With aridity 4, key size can be at most 4096 bytes, and with aridity 2 at most 2048 bytes
+(slightly more with a larger root aridity).
 
-The second limit exists because removal (`delete`, `take` and `remove` in `Map`, `removeLast` and `truncate` in `Enumeration`) recurses once per trie level.
-Two keys that agree in almost all of their bits form a chain as deep as the key has bits divided by the bits per level,
-and a chain of about 46,800 levels exhausts the Wasm call stack.
-The constructor therefore requires that the trie can be at most 32,768 levels deep below the root, which only restricts aridity 2.
+The aridity-dependent limits exist because removal (`delete`, `take` and `remove` in `Map`, `removeLast` and `truncate` in `Enumeration`) recurses once per trie level.
+Two keys that agree in almost all of their bits form a chain as deep as the key has bits divided by the bits per level.
+On x86_64 a chain of about 41,000 levels exhausts the Wasm call stack of a canister.
+The constructor therefore requires that the trie can be at most 16,384 levels deep below the root.
 
 The other parameters are considered optimization parameters.
 

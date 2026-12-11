@@ -48,8 +48,9 @@ module {
   ///   of `aridity`, at most `2 ** (8 * key_size)`); `null` defaults to
   ///   `aridity`.
   /// - `key_size : Nat` — fixed key byte length, `1 ≤ key_size ≤ 8192`.
-  ///   The trie may also be at most `2 ** 15` levels deep below the root,
-  ///   which limits keys to 4096 bytes at aridity 2.
+  ///   The trie may also be at most `2 ** 14` levels deep below the root,
+  ///   which limits keys to 2048 bytes at aridity 2 and 4096 bytes at
+  ///   aridity 4.
   /// - `value_size : Nat` — fixed value byte length, `≥ 0`.
   public type BaseArgs = {
     pointer_size : Nat;
@@ -151,10 +152,14 @@ module {
     let max_address : Nat64 = 2 ** (pointer_size_ * 8 - 1);
     let max_chain_depth : Nat64 = (key_size_ * 8 - root_bitlength_) / bitlength.toNat64();
     // Removal (`Map.delete`/`take`/`remove`, `removeLast`) recurses once
-    // per trie level. Chains of ~46,800 levels exhaust the Wasm stack
-    // (measured on PocketIC 16.1.0), so cap the depth with some headroom.
-    // Only aridity 2 with keys longer than 4096 bytes reaches this bound.
-    assert max_chain_depth <= 2 ** 15;
+    // per trie level, so the depth must stay well below what the Wasm stack
+    // holds. Measured with moc 2.2.5: `Map.delete` traps above ~40,750
+    // levels on x86_64 PocketIC 16.1.0 (~46,800 on arm64), and above
+    // ~32,000 levels in `mops test` (wasmtime, 4 MB stack) on x86_64.
+    // 2 ** 14 leaves headroom for the caller's stack and for changes in
+    // frame size. It limits keys to 2048 bytes at aridity 2 and 4096 bytes
+    // at aridity 4; higher aridities are bounded by the `Nat16` limit above.
+    assert max_chain_depth <= 2 ** 14;
     let safe_node_bound : Nat64 = if (max_chain_depth >= max_address) 0 else max_address -% max_chain_depth;
 
     // Allocate the nodes and leaves regions eagerly so the region/freeSpace
