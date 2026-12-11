@@ -1,12 +1,19 @@
 # Stable-trie changelog
 
-## 0.2.1
+## 0.2.2
 
 - Add access by leaf index to `Map`: `insertLeaf` and `insertLeafChecked` (like `insert`, plus the index), `lookupLeaf` (like `get`, plus the index), `keyAt`, `valueAt` and `setValueAt`. An entry keeps its index while it lives, including across a pointer-size resize; freed indexes are reused last-in-first-out. See the README.
-- `Map`'s free list of removed leaves keeps its links in `min(pointer_size, key_size)` bytes, inside the key bytes of the freed leaves (was `pointer_size` bytes, which reached into the value when `key_size < pointer_size`). So a `setValueAt` through the stale index of a removed entry can spoil values but never the map's structure. Maps from 0.2.0 are read as is, since the two encodings agree byte for byte, and switch to the narrow links at their next pointer-size resize. The width is stored in the free list, so inserts and removals cost the same as before.
-- No change to the stored state: a `Map` or `Enumeration` from 0.2.0 is used as is.
+- `Map`'s free list of removed leaves keeps its links in `min(pointer_size, key_size)` bytes, inside the key bytes of the freed leaves (was `pointer_size` bytes, which reached into the value when `key_size < pointer_size`). So a `setValueAt` through the stale index of a removed entry can spoil values but never the map's structure. Maps from earlier versions are read as is, since the two encodings agree byte for byte, and switch to the narrow links at their next pointer-size resize. The width is stored in the free list, so inserts and removals cost the same as before.
+- No change to the stored state: a `Map` or `Enumeration` from an earlier version is used as is.
 - Fix the `Map.beginResize` doc comment: freed leaves on the free list do not prevent a resize.
+
+## 0.2.1
+
+- **Breaking:** `empty` now limits the key size by aridity: at most 2048 bytes at aridity 2, 4096 bytes at aridity 4 and 8192 bytes otherwise (slightly more with a larger root aridity). Removal recurses once per trie level, and keys that share a long prefix built chains deep enough to exhaust the canister's call stack, so such keys could not be removed. Existing tries are not affected.
+- Bug fix: keys longer than 8192 bytes broke the trie: inserting two keys that differ only after byte 8192 trapped. `empty` now rejects them.
 - Bug fix: shrinking the pointer size (`beginResize` / `stepResize` / `completeResize` to a smaller `pointer_size`) left the old layout's bytes past the new end of the nodes region in place. Nodes allocated after the resize were placed there and started with leftover child pointers, so iteration could yield phantom entries and inserts could trap. Lookups of the keys present were not affected. `stepResize` now zeroes those bytes as it goes. A `Map` or `Enumeration` already shrunk by an earlier version keeps them: nodes it has allocated there since may hold phantom children, which only a rebuild removes, and nodes it allocates later still start on leftover bytes.
+- Bump `core` dependency from `2.6.2` to `2.7.2`.
+- Updated documentation.
 
 ## 0.2.0
 

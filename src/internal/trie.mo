@@ -45,8 +45,12 @@ module {
   /// - `aridity : Nat` — children per non-root internal node; one of
   ///   `2, 4, 16, 256`.
   /// - `root_aridity : ?Nat` — children of the root node (must be a power
-  ///   of 2 ≥ `aridity`); `null` defaults to `aridity`.
-  /// - `key_size : Nat` — fixed key byte length, `≥ 1`.
+  ///   of `aridity`, at most `2 ** (8 * key_size)`); `null` defaults to
+  ///   `aridity`.
+  /// - `key_size : Nat` — fixed key byte length, `1 ≤ key_size ≤ 8192`.
+  ///   The trie may also be at most `2 ** 14` levels deep below the root,
+  ///   which limits keys to 2048 bytes at aridity 2 and 4096 bytes at
+  ///   aridity 4.
   /// - `value_size : Nat` — fixed value byte length, `≥ 0`.
   public type BaseArgs = {
     pointer_size : Nat;
@@ -137,6 +141,11 @@ module {
     };
     // Max leaf size is 2 ** 16, one page of stable memory.
     assert args.key_size >= 1 and args.key_size + args.value_size <= 2 ** 16;
+    // Bit positions inside a key are tracked as `Nat16` (`pos` in `find`,
+    // `putOrTrap`, `keyToIndex`, ...), so every bit position must fit.
+    // Positions only advance past the last bit once two keys have been
+    // told apart, so `key_size * 8 = 2 ** 16` is still safe.
+    assert args.key_size * 8 <= 2 ** 16;
 
     // Lets kept here are referenced more than once (in asserts below and/or
     // by several record-literal expressions, where fields can't refer to each
@@ -160,6 +169,15 @@ module {
 
     let max_address : Nat64 = 2 ** (pointer_size_ * 8 - 1);
     let max_chain_depth : Nat64 = (key_size_ * 8 - root_bitlength_) / bitlength.toNat64();
+    // Removal (`Map.delete`/`take`/`remove`, `removeLast`) recurses once
+    // per trie level, so the depth must stay well below what the Wasm stack
+    // holds. Measured with moc 2.2.5: `Map.delete` traps above ~40,750
+    // levels on x86_64 PocketIC 16.1.0 (~46,800 on arm64), and above
+    // ~32,000 levels in `mops test` (wasmtime, 4 MB stack) on x86_64.
+    // 2 ** 14 leaves headroom for the caller's stack and for changes in
+    // frame size. It limits keys to 2048 bytes at aridity 2 and 4096 bytes
+    // at aridity 4; higher aridities are bounded by the `Nat16` limit above.
+    assert max_chain_depth <= 2 ** 14;
     let safe_node_bound : Nat64 = if (max_chain_depth >= max_address) 0 else max_address -% max_chain_depth;
 
     // Allocate the nodes and leaves regions eagerly so the region/freeSpace
@@ -606,7 +624,9 @@ module {
   //
   // - Shrinking (new_ps < old_ps): each node is read at its old position
   //   with the old width and written at its new (leftward) position with
-  //   the new width. Nodes are processed left-to-right.
+  //   the new width. Nodes are processed left-to-right. The vacated
+  //   old-layout bytes are zeroed, because nodes allocated later in the
+  //   region tail must start out all-zero.
   //
   // - Growing (new_ps > old_ps): the region is grown first if needed,
   //   then nodes are processed right-to-left, each read at its old
