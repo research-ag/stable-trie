@@ -7,14 +7,14 @@
 // compared the leading bytes again forever and allocated internal nodes
 // until it trapped with "pointer size overflow".
 //
-// The largest allowed key_size (8191) must work even for keys that only
-// differ in their very last bit.
+// The largest allowed key_size (8192, i.e. exactly 2 ** 16 bits) must work
+// even for keys that only differ in their very last bit.
 
 import Array "mo:core/Array";
 import Iter "mo:core/Iter";
 import Map "../src/Map";
 
-let key_size = 8191;
+let key_size = 8192;
 let m = Map.empty({
   pointer_size = 2;
   aridity = 256;
@@ -40,3 +40,26 @@ assert m.size() == 1;
 assert m.get(key(3)) == ?"\03";
 // The whole chain collapsed back into a single leaf below the root.
 assert m.memoryStats().used_node_count == 1;
+
+// Aridity 2 consumes one bit per level, so every bit position up to the
+// last one (65535) is used. Only add, lookup and iteration here: removal
+// recurses once per level, and a chain of ~65,000 levels exhausts the
+// call stack (see README).
+let m2 = Map.empty({
+  pointer_size = 4;
+  aridity = 2;
+  root_aridity = null;
+  key_size;
+  value_size = 0;
+});
+let zero = key(0);
+m2.add(zero, "");
+m2.add(key(1), "");
+m2.add(key(0x80), "");
+assert m2.size() == 3;
+assert m2.containsKey(zero);
+assert m2.containsKey(key(1));
+assert m2.containsKey(key(0x80));
+assert not m2.containsKey(key(2));
+assert not m2.containsKey(key(0x40));
+assert m2.keys().toArray() == [zero, key(1), key(0x80)];

@@ -76,7 +76,7 @@ module {
   ///   the root, saving memory when those levels are dense. Must be a
   ///   power of `aridity`.
   /// - `key_size : Nat` — byte length of every key (constant for the life
-  ///   of the map). At most `8191`.
+  ///   of the map). At most `8192`.
   /// - `value_size : Nat` — byte length of every value. `0` makes the map
   ///   a set.
   ///
