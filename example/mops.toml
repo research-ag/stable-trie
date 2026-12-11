@@ -4,9 +4,9 @@ main = "src/main.mo"
 [dependencies]
 stable-trie = "../"
 # Replace with:
-# stable-trie = "0.2.0"
+# stable-trie = "0.2.1"
 promtracker = "1.0.2"
 core = "2.7.2"
 
 [toolchain]
-moc = "2.2.5"
+moc = "2.3.0"

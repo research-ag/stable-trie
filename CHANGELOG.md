@@ -1,8 +1,12 @@
 # Stable-trie changelog
 
-## Unreleased
+## 0.2.1
 
+- **Breaking:** `empty` now limits the key size by aridity: at most 2048 bytes at aridity 2, 4096 bytes at aridity 4 and 8192 bytes otherwise (slightly more with a larger root aridity). Removal recurses once per trie level, and keys that share a long prefix built chains deep enough to exhaust the canister's call stack, so such keys could not be removed. Existing tries are not affected.
+- Bug fix: keys longer than 8192 bytes broke the trie: inserting two keys that differ only after byte 8192 trapped. `empty` now rejects them.
 - Bug fix: shrinking the pointer size (`beginResize` / `stepResize` / `completeResize` to a smaller `pointer_size`) left the old layout's bytes past the new end of the nodes region in place. Nodes allocated after the resize were placed there and started with leftover child pointers, so iteration could yield phantom entries and inserts could trap. Lookups of the keys present were not affected. `stepResize` now zeroes those bytes as it goes. A `Map` or `Enumeration` already shrunk by an earlier version keeps them: nodes it has allocated there since may hold phantom children, which only a rebuild removes, and nodes it allocates later still start on leftover bytes.
+- Bump `core` dependency from `2.6.2` to `2.7.2`.
+- Updated documentation.
 
 ## 0.2.0
 

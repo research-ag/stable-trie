@@ -19,7 +19,7 @@ let e = Enumeration.empty({
 });
 assert e.add(key(0), "") == 0;
 assert e.add(key(1), "") == 1;
-assert e.memoryStats().used_node_count == 1 + 8 * key_size - 1;
+assert e.memoryStats().used_node_count == 8 * key_size; // root + 8 * key_size - 1 chain nodes
 assert e.removeLast() == ?(key(1), "");
 assert e.size() == 1 and e.memoryStats().used_node_count == 1;
 assert e.lookup(key(0)) == ?("", 0);

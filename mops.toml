@@ -1,6 +1,6 @@
 [package]
 name = "stable-trie"
-version = "0.2.0"
+version = "0.2.1"
 description = "Stable-memory trie-based key-value map"
 repository = "https://github.com/research-ag/stable-trie"
 keywords = [ "set", "enumeration", "lookup", "bijective", "key-value" ]
@@ -18,9 +18,10 @@ prng = "0.3.1"
 moc = "1.0.0"
 
 [toolchain]
-moc = "2.2.5"
+moc = "2.3.0"
 wasmtime = "49.0.2"
 pocket-ic = "15.0.0"
 wasm-opt = "133"
+mo-fmt = "0.5.0"
 
 [optimize]

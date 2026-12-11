@@ -64,7 +64,7 @@ assert m2.size() == 3;
 assert m2.containsKey(key2(1));
 assert not m2.containsKey(key2(2));
 assert m2.keys().toArray() == [key2(0), key2(1), key2(0x80)];
-assert m2.memoryStats().used_node_count == 1 + 8 * key_size2 - 1;
+assert m2.memoryStats().used_node_count == 8 * key_size2; // root + 8 * key_size2 - 1 chain nodes
 assert m2.delete(key2(1));
 assert m2.delete(key2(0x80));
 assert m2.size() == 1 and m2.memoryStats().used_node_count == 1;

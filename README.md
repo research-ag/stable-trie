@@ -471,12 +471,11 @@ Garbage Collection table. The benchmark files were renamed in 0.2.0
 
 ## Formatting
 
-This project uses `prettier` with `prettier-plugin-motoko` for formatting.
-To format the code, run:
+Motoko code is formatted with `mo-fmt` (pinned in `mops.toml`), Markdown and JSON with Prettier:
 
 ```bash
-npm install --no-save prettier prettier-plugin-motoko
-npx prettier --plugin prettier-plugin-motoko --write '**/*.{mo,json,md}'
+mops format
+npx -y prettier --write '**/*.{json,md}'
 ```
 
 ## Copyright
