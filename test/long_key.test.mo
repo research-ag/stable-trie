@@ -41,25 +41,31 @@ assert m.get(key(3)) == ?"\03";
 // The whole chain collapsed back into a single leaf below the root.
 assert m.memoryStats().used_node_count == 1;
 
-// Aridity 2 consumes one bit per level, so every bit position up to the
-// last one (65535) is used. Only add, lookup and iteration here: removal
-// recurses once per level, and a chain of ~65,000 levels exhausts the
-// call stack (see README).
-let m2 = Map.empty({
+// Aridity 2 consumes one bit per level, so its keys are limited to 4096
+// bytes: the trie may be at most 2 ** 15 levels deep, because removal
+// recurses once per level. Keys that differ only in their last bit build
+// the deepest possible chain (32,767 levels), and removing one of them
+// must not exhaust the stack.
+let key_size2 = 4096;
+func key2(last : Nat8) : Blob = Array.tabulate<Nat8>(key_size2, func i = if (i + 1 == key_size2) last else 0).toBlob();
+let args2 = {
   pointer_size = 4;
   aridity = 2;
   root_aridity = null;
-  key_size;
+  key_size = key_size2;
   value_size = 0;
-});
-let zero = key(0);
-m2.add(zero, "");
-m2.add(key(1), "");
-m2.add(key(0x80), "");
+};
+
+let m2 = Map.empty(args2);
+m2.add(key2(0), "");
+m2.add(key2(1), "");
+m2.add(key2(0x80), "");
 assert m2.size() == 3;
-assert m2.containsKey(zero);
-assert m2.containsKey(key(1));
-assert m2.containsKey(key(0x80));
-assert not m2.containsKey(key(2));
-assert not m2.containsKey(key(0x40));
-assert m2.keys().toArray() == [zero, key(1), key(0x80)];
+assert m2.containsKey(key2(1));
+assert not m2.containsKey(key2(2));
+assert m2.keys().toArray() == [key2(0), key2(1), key2(0x80)];
+assert m2.memoryStats().used_node_count == 1 + 8 * key_size2 - 1;
+assert m2.delete(key2(1));
+assert m2.delete(key2(0x80));
+assert m2.size() == 1 and m2.memoryStats().used_node_count == 1;
+

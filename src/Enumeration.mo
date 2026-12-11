@@ -97,7 +97,7 @@ module {
   /// + `aridity` — children per non-root internal node (2, 4, 16, 256).
   /// + `root_aridity` — children for the root node, or `null` to default
   ///   to `aridity`. Must be a power of `aridity`.
-  /// + `key_size` — byte length of every key (at most `8192`).
+  /// + `key_size` — byte length of every key (at most `8192`, or `4096` at aridity 2).
   /// + `value_size` — byte length of every value (`0` makes it a set).
   public func empty(args : Args) : Enumeration = Trie.empty({
     args with leaf_size = args.key_size + args.value_size;
