@@ -8,9 +8,9 @@
 ///   - query  size()       — number of registered users
 ///   - query  http_request — exposed by the `Http` mixin; serves `/metrics`
 ///
-/// The five trie metrics are bundled into a single pull `Value` so the
-/// `memoryStats()` call happens once per scrape (rather than four times
-/// if we used separate `newValue` registrations).
+/// The twelve trie metric samples are bundled into a single pull `Value`
+/// so the `memoryStats()` call happens once per scrape (rather than once
+/// per sample if we used separate `newValue` registrations).
 
 import Array "mo:core/Array";
 import Blob "mo:core/Blob";
