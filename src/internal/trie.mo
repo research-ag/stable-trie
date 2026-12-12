@@ -108,6 +108,24 @@ module {
   /// the helpers need the record type).
   public type StableTrie = Layout.StableTrie;
 
+  /// Width in bytes of the links in the empty-leaves list:
+  /// `min(pointer_size, key_size)`, so that the links lie in the key bytes
+  /// of the freed leaves. No value write reaches them, not even
+  /// `Map.setValueAt` through the stale index of a removed entry, and no
+  /// pointer-size resize moves them into the value. The width suffices:
+  /// `newLeaf` allocates a fresh leaf only when the list is empty, so
+  /// `leaf_count` is the peak number of keys present at once, at most
+  /// `256 ** key_size`, and every leaf index is below it.
+  ///
+  /// The width is stored in the list itself (its `pointer_size` and
+  /// `loadMask`), set by `empty` and `completeResize`, so push and pop pay
+  /// nothing for it. Versions up to 0.2.1 used `pointer_size` here; a map
+  /// created by them keeps that width until its next resize. The two
+  /// encodings agree byte for byte: the leaf is zeroed before the push and
+  /// the index is below `256 ** key_size`, so the link bytes past
+  /// `key_size` are zero.
+  func leafLinkWidth(key_size : Nat64, pointer_size : Nat64) : Nat64 = if (key_size < pointer_size) key_size else pointer_size;
+
   /// Construct an empty stable trie.
   public func empty(args : Args) : StableTrie {
     assert switch (args.pointer_size) {
@@ -195,7 +213,7 @@ module {
       empty_values = args.value_size == 0;
       zero_leaf = (Array.tabulate<Nat8>(args.leaf_size, func(_) = 0)).toBlob();
       empty_nodes_list = LinkedList.empty(offset_base, node_size, pointer_size_);
-      empty_leaves_list = LinkedList.empty(0, leaf_size, pointer_size_);
+      empty_leaves_list = LinkedList.empty(0, leaf_size, leafLinkWidth(key_size_, pointer_size_));
       var leaf_count = 0 : Nat64;
       var node_count = 1 : Nat64;
       var nodes_region = nodes_region;
@@ -303,6 +321,9 @@ module {
   /// `newLeaf` reuses it. Map's `removeRec` calls this when a key is
   /// removed; Enumeration never does, so for Enumeration the list stays
   /// empty and `newLeaf` always allocates fresh.
+  ///
+  /// The list's chain links are `leafLinkWidth` bytes wide, so they lie in
+  /// the freed leaf's key bytes (see `leafLinkWidth`).
   public func pushEmptyLeaf(self : StableTrie, leaf : Nat64) {
     self.empty_leaves_list.push(self.leaves_region, leaf);
   };
@@ -674,6 +695,7 @@ module {
     // dependent sentinel into the region (count==0 is the empty signal),
     // so the in-region bytes are agnostic to the new pointer width as
     // long as the head index itself fits in it (which we checked above).
+    // (The leaf links are `leafLinkWidth` bytes wide; see `beginResize`.)
     empty_nodes_count : Nat;
     empty_nodes_last : Nat64;
     empty_leaves_count : Nat;
@@ -708,6 +730,14 @@ module {
   /// zero. So a free-list entry encoded under the old layout decodes
   /// correctly under the new layout as long as the index value itself
   /// fits in the new pointer width.
+  ///
+  /// The leaf links are `leafLinkWidth` bytes wide, so their width may
+  /// change too (and does, for a map created by 0.2.1 or earlier with
+  /// `key_size < pointer_size`). Narrower: every index is below
+  /// `leaf_count`, which fits the new pointer size (checked below) and
+  /// `key_size`, so the low bytes hold it. Wider: the added bytes are key
+  /// bytes of the freed leaf, which only the zeroing and the link writes
+  /// touch, so they are zero.
   public func beginResize(self : StableTrie, new_pointer_size : Nat) : ?ResizeState {
     let valid = switch (new_pointer_size) {
       case (1 or 2 or 3 or 4 or 5 or 6 or 8) true;
@@ -911,10 +941,7 @@ module {
         var last_empty_item = state.empty_nodes_last;
       };
       empty_leaves_list = {
-        offset_base = 0 : Nat64;
-        item_size = state.leaf_size;
-        pointer_size = state.new_pointer_size;
-        loadMask = state.new_loadMask;
+        LinkedList.empty(0, state.leaf_size, leafLinkWidth(state.key_size_, state.new_pointer_size_)) with
         var count = state.empty_leaves_count;
         var last_empty_item = state.empty_leaves_last;
       };

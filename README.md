@@ -199,7 +199,7 @@ binding is enough; `stable` is implicit there). There is no
 
 `Map` and `Enumeration` are two views over the same underlying trie record.
 
-- **`Map`** is a key→value map. Its API mirrors `mo:core/Map`: same verbs, same return types, same conventions.
+- **`Map`** is a key→value map. Its API mirrors `mo:core/Map`: same verbs, same return types, same conventions. In addition, each entry can be reached in O(1) by its _leaf index_, which stays the same for as long as the entry lives.
 - **`Enumeration`** is the same trie with each entry carrying its insertion-order index. By-key access follows the same `mo:core/Map` verbs (augmented with the index in the return); by-index access (`get`, `at`, `range`, `sliceToArray`, `removeLast`, `truncate`) mirrors `mo:core/List`.
 
 Both are configured with fixed-width `Blob` keys and values (set `value_size = 0` to use the trie as a set).
@@ -233,7 +233,27 @@ Removal:
 
 Iteration is in ascending key order (`Blob.compare`): `entries`, `reverseEntries`, `keys`, `reverseKeys`, `values`, `reverseValues`.
 
-Every write that can hit the pointer-size cap has a `*Checked` variant (`addChecked`, `insertChecked`, `swapChecked`, `getOrAddChecked`) returning `Result.Result<_, { #LimitExceeded }>`. `replace` cannot overflow — it never allocates a new leaf — so there is no `replaceChecked`.
+By leaf index:
+
+| op                 | returns                                                           |
+| ------------------ | ----------------------------------------------------------------- |
+| `insertLeaf(k, v)` | `(Bool, Nat)` — like `insert`; `(true iff key was new, index)`    |
+| `lookupLeaf(k)`    | `?(V, Nat)` — like `get`; `(value, index)`                        |
+| `keyAt(i)`         | `K` — O(1) read of the key at index `i`                           |
+| `valueAt(i)`       | `V` — O(1) read of the value at index `i`                         |
+| `setValueAt(i, v)` | `()` — O(1) value overwrite at index `i`; key and index unchanged |
+
+Every write that can hit the pointer-size cap has a `*Checked` variant (`addChecked`, `insertChecked`, `swapChecked`, `getOrAddChecked`, `insertLeafChecked`) returning `Result.Result<_, { #LimitExceeded }>`. `replace` and `setValueAt` cannot overflow — they never allocate a new leaf — so they have no `*Checked` variant.
+
+#### `Map` leaf indexes
+
+Every entry occupies one slot ("leaf") of the leaves region, and the slot's number is the entry's leaf index. It lets a caller store a compact link to an entry, for example inside another entry's value, and follow it without a trie descent.
+
+- **Lifetime.** An entry keeps its index from its insertion until its key is removed: leaves never move, so overwrites, inserts and removals of other keys, and a pointer-size resize all leave it unchanged.
+- **Reuse.** A removal zeroes the leaf and pushes it onto a last-in-first-out free list. A new key takes the most recently freed leaf, and a fresh index (counting up from 0) only when no leaf is free. A key that is removed and inserted again gets a new index in general.
+- **Order and range.** Unlike in `Enumeration`, indexes say nothing about insertion order, and the ones in use need not be contiguous. Every index handed out is below `memoryStats().total_leaf_count`.
+- **Invalid indexes.** `keyAt`, `valueAt` and `setValueAt` trap on an index that is not below `total_leaf_count`. They do not detect the index of a removed entry: the reads then return the bytes of the free leaf (meaningless) or of whichever entry reused it, and `setValueAt` overwrites the value of the entry that reused the leaf, or the value bytes of the free leaf. An index `i` is live iff `lookupLeaf(keyAt(i))` returns `i`.
+- **A stale index cannot damage the map.** The free list keeps its links in the key bytes of freed leaves (`min(pointer_size, key_size)` bytes, enough because a map never has more leaves than possible keys), so no value write reaches them, at any pointer size and across resizes. A stale `setValueAt` can only spoil values. (A map created by 0.2.1 or earlier with `key_size < pointer_size` gets these links at its first pointer-size resize. Until then its links are `pointer_size` bytes wide and reach into the value, so there a stale `setValueAt` on a free leaf can corrupt the free list.)
 
 #### `Enumeration` — `mo:core/Map` by key, `mo:core/List` by index
 
@@ -434,7 +454,7 @@ persistent actor {
 - the current `node_count` or `leaf_count` wouldn't fit in the new pointer space;
 - the migration would force `leaf_size` to change (Map padding case where `new_pointer_size > leaf_size`).
 
-The leaves region is not touched by the migration — the only re-encoding happens in the nodes region. Internal-node free-list links and freed leaves both survive the migration unchanged.
+The leaves region is not touched by the migration — the only re-encoding happens in the nodes region. Internal-node free-list links and freed leaves both survive the migration unchanged. So do `Map` leaf indexes: every entry has the same index after the migration, and freed leaves are reused in the same order.
 
 Choosing `batch`: each batch processes that many nodes, with cost roughly `aridity × pointer_size` stable-memory operations per node. Batches in the low thousands are typically safe within an IC update message budget; tune for your specific aridity and how much other work the message does.
 

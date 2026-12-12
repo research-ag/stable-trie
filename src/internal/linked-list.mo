@@ -7,7 +7,9 @@
 ///
 /// The chain lives inside the freed items themselves: each freed item's slot
 /// (its first `pointer_size` bytes, at byte offset `offset_base + i*item_size`)
-/// holds the index of the next freed item below it on the stack. The bottom
+/// holds the index of the next freed item below it on the stack. (The
+/// trie's leaf list is built with a `pointer_size` of
+/// `min(pointer_size, key_size)` of the trie; see `Trie.leafLinkWidth`.) The bottom
 /// item carries no chain link — its slot stays all-zero. The signal for
 /// "list is empty" is `count == 0`, not a stored sentinel; no
 /// pointer-size-dependent value is ever written into the region by this
@@ -98,9 +100,14 @@ module {
       region.storeNat16(offset +% 4, nat32to16(nat64to32(link >> 32)));
     } else if (ps == 8) {
       region.storeNat64(offset, link);
-    } else {
-      // ps == 1, tests only.
+    } else if (ps == 1) {
+      // Tests, and leaf lists with key_size = 1 (see `Trie.leafLinkWidth`).
       region.storeNat8(offset, natWrap8(nat64toNat(link)));
+    } else {
+      // ps == 7: only leaf lists with key_size = 7 and pointer_size = 8.
+      region.storeNat32(offset, nat64to32(link & 0xffff_ffff));
+      region.storeNat16(offset +% 4, nat32to16(nat64to32((link >> 32) & 0xffff)));
+      region.storeNat8(offset +% 6, natWrap8(nat64toNat(link >> 48)));
     };
   };
 
