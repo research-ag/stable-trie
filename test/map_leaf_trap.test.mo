@@ -8,7 +8,7 @@
 
 import Map "../src/Map";
 
-persistent actor {
+actor {
   let m = Map.empty({
     pointer_size = 2;
     aridity = 4;
