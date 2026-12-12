@@ -79,7 +79,7 @@
 /// its links in the key bytes of freed slots, which no value write
 /// reaches, so the worst a `setValueAt` through a stale index does is
 /// overwrite the value of the entry that reused the slot. (A map created
-/// by version 0.2.0 with `key_size < pointer_size` gets these links at its
+/// by version 0.2.1 or earlier with `key_size < pointer_size` gets these links at its
 /// first pointer-size resize; until then its links are `pointer_size`
 /// bytes wide and reach into the value bytes of freed slots.)
 ///
@@ -440,7 +440,7 @@ module {
   /// in the value bytes of the free leaf, which are overwritten when the
   /// leaf is reused. The free list is never affected, because its links
   /// lie in the key bytes, at every pointer size. (Except in a map created
-  /// by version 0.2.0 with `key_size < pointer_size` that has not been
+  /// by version 0.2.1 or earlier with `key_size < pointer_size` that has not been
   /// resized since: there the links reach into the value, and such a write
   /// can corrupt the free list. See the module doc.)
   ///

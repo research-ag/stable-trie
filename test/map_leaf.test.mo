@@ -15,7 +15,7 @@
 //      keeps its order;
 //   E. a `setValueAt` through the stale index of a removed entry cannot
 //      damage the map, even when key_size < pointer_size;
-//   F. a map from 0.2.0, whose free-list links are `pointer_size` bytes
+//   F. a map from 0.2.1 or earlier, whose free-list links are `pointer_size` bytes
 //      wide, reads as is and moves to the narrow links at its next resize;
 //   G. all of this holds for every pointer-size resize: each ordered pair
 //      of pointer sizes, there and back, for a range of key and value sizes.
@@ -665,9 +665,9 @@ staleWrites(3, 5, 4, ?8, 301);
 staleWrites(7, 3, 8, null, 301); // width 7, the only 7-byte links
 staleWrites(4, 4, 2, ?4, 301); // key_size >= pointer_size throughout
 
-// ─── F. Maps from 0.2.0 ─────────────────────────────────────────────────────
+// ─── F. Maps from 0.2.1 or earlier ─────────────────────────────────────────
 //
-// Version 0.2.0 built the leaf free list with links `pointer_size` bytes
+// Versions up to 0.2.1 built the leaf free list with links `pointer_size` bytes
 // wide. Such a map keeps that width until its next resize. Its links agree
 // byte for byte with the narrow ones (the bytes past key_size are zero), and
 // the resize switches the list to the narrow width; from then on a stale
@@ -681,7 +681,7 @@ func legacyWalk(key_size : Nat, value_size : Nat, pointer_size : Nat, resize_to 
     key_size;
     value_size;
   });
-  // The map as 0.2.0 would have created it.
+  // The map as 0.2.1 would have created it.
   var m : Map.Map = {
     fresh with
     empty_leaves_list = LinkedList.empty(0, fresh.leaf_size, pointer_size.toNat64());

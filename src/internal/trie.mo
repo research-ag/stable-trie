@@ -119,7 +119,7 @@ module {
   ///
   /// The width is stored in the list itself (its `pointer_size` and
   /// `loadMask`), set by `empty` and `completeResize`, so push and pop pay
-  /// nothing for it. Versions up to 0.2.0 used `pointer_size` here; a map
+  /// nothing for it. Versions up to 0.2.1 used `pointer_size` here; a map
   /// created by them keeps that width until its next resize. The two
   /// encodings agree byte for byte: the leaf is zeroed before the push and
   /// the index is below `256 ** key_size`, so the link bytes past
@@ -732,7 +732,7 @@ module {
   /// fits in the new pointer width.
   ///
   /// The leaf links are `leafLinkWidth` bytes wide, so their width may
-  /// change too (and does, for a map created by 0.2.0 with
+  /// change too (and does, for a map created by 0.2.1 or earlier with
   /// `key_size < pointer_size`). Narrower: every index is below
   /// `leaf_count`, which fits the new pointer size (checked below) and
   /// `key_size`, so the low bytes hold it. Wider: the added bytes are key
