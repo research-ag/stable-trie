@@ -12,7 +12,7 @@ import Nat "mo:core/Nat";
 import Enumeration "../src/Enumeration";
 import Map "../src/Map";
 
-func k2(i : Nat) : Blob = Array.toBlob([(i / 256).toNat8(), (i % 256).toNat8()]);
+func k2(i : Nat) : Blob = [(i / 256).toNat8(), (i % 256).toNat8()].toBlob();
 
 let args = {
   pointer_size = 2;
@@ -35,12 +35,12 @@ do {
   check(0);
   for (i in Nat.range(0, 10)) Map.add(m, k2(i), "\00");
   check(10);
-  for (i in Nat.range(0, 4)) assert Map.delete(m, k2(i));
+  for (i in Nat.range(0, 4)) assert m.delete(k2(i));
   check(6);
   Map.add(m, k2(20), "\00"); // takes a freed leaf
   check(7);
-  for (i in Nat.range(4, 10)) assert Map.delete(m, k2(i));
-  assert Map.delete(m, k2(20));
+  for (i in Nat.range(4, 10)) assert m.delete(k2(i));
+  assert m.delete(k2(20));
   check(0);
   assert Map.memoryStats(m).total_leaf_count == 10;
 };
@@ -57,8 +57,8 @@ do {
   check(0);
   for (i in Nat.range(0, 10)) assert Enumeration.add(e, k2(i), "\00") == i;
   check(10);
-  for (_ in Nat.range(0, 4)) assert Enumeration.removeLast(e) != null;
+  for (_ in Nat.range(0, 4)) assert e.removeLast() != null;
   check(6);
-  for (_ in Nat.range(0, 6)) assert Enumeration.removeLast(e) != null;
+  for (_ in Nat.range(0, 6)) assert e.removeLast() != null;
   check(0);
 };
