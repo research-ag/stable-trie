@@ -1,5 +1,9 @@
 # Stable-trie changelog
 
+## Unreleased
+
+- Bug fix: `Enumeration.size` and `Enumeration.isEmpty`, called on a `Map`, counted the leaves freed by removals too. `Map` and `Enumeration` are the same type, so a module that imports only `Enumeration` calls them when it writes `map.size()`. Both modules now share one `size`. Nothing changes for an `Enumeration`.
+
 ## 0.2.1
 
 - **Breaking:** `empty` now limits the key size by aridity: at most 2048 bytes at aridity 2, 4096 bytes at aridity 4 and 8192 bytes otherwise (slightly more with a larger root aridity). Removal recurses once per trie level, and keys that share a long prefix built chains deep enough to exhaust the canister's call stack, so such keys could not be removed. Existing tries are not affected.

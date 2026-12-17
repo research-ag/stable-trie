@@ -328,7 +328,7 @@ module {
   public let reverseKeys : (self : Enumeration) -> Types.Iter<Blob> = Iter.reverseKeys;
 
   /// Number of entries in the enumeration.
-  public func size(self : Enumeration) : Nat = self.leaf_count.toNat();
+  public func size(self : Enumeration) : Nat = Trie.size(self);
 
   /// `true` iff the enumeration has no entries.
   public func isEmpty(self : Enumeration) : Bool = size(self) == 0;
