@@ -537,6 +537,12 @@ module {
     self.getKey(old_leaf >> 1) == key;
   };
 
+  /// Number of keys present: the leaves allocated, minus those that removals
+  /// freed and that wait for reuse. Shared by `Map` and `Enumeration`, which
+  /// are the same type: either module's `size` can be called on a trie of
+  /// the other. For an `Enumeration`, nothing is ever freed this way.
+  public func size(self : StableTrie) : Nat = nat64toNat(self.leaf_count) - self.empty_leaves_list.count;
+
   /// Return current memory stats. See `MemoryStats` for field meanings.
   public func memoryStats(self : StableTrie) : MemoryStats {
     let total_l = nat64toNat(self.leaf_count);

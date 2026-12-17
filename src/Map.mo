@@ -342,7 +342,7 @@ module {
   public let reverseKeys : (self : Map) -> Types.Iter<Blob> = Iter.reverseKeys;
 
   /// Number of key-value pairs in the map.
-  public func size(self : Map) : Nat = self.leaf_count.toNat() - self.empty_leaves_list.count;
+  public func size(self : Map) : Nat = Trie.size(self);
 
   /// `true` iff the map has no entries.
   public func isEmpty(self : Map) : Bool = size(self) == 0;
